@@ -1165,6 +1165,16 @@ async def send_morning():
     if n.strftime("%H:%M") < MORNING_REMINDER or n.hour >= 12 or get_setting("morning_sent") == today:
         return
     set_setting("morning_sent", today)
+
+    # Репетитору — сводка на день (если занятия есть).
+    day = q("""SELECT l.*, st.name FROM lessons l JOIN students st ON st.id = l.student_id
+               WHERE l.status = 'planned' AND substr(l.start, 1, 10) = ? ORDER BY l.start""", today)
+    if TUTOR_ID and day:
+        lines = [f"☀️ <b>Доброе утро! Сегодня {lessons_word(len(day))}</b>\n"]
+        lines += [f"• {flesson_time(r['start'], r['duration'])} — {esc(r['name'])}" for r in day]
+        lines.append(f"\n💰 Итого за день: {money(sum(r['price'] for r in day))}")
+        await safe_send(TUTOR_ID, "\n".join(lines), reply_markup=kb([btn("📅 Открыть расписание", "sch:0")]))
+
     rows = q("""SELECT l.*, st.chat_id FROM lessons l JOIN students st ON st.id = l.student_id
                 WHERE l.status = 'planned' AND st.chat_id IS NOT NULL AND st.archived = 0
                   AND substr(l.start, 1, 10) = ? AND l.start > ? ORDER BY l.start""",
