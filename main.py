@@ -1197,8 +1197,17 @@ async def main():
     dp.include_routers(common, tutor, student_r)
     if not TUTOR_ID:
         log.warning("TUTOR_ID не задан: напишите боту /start, чтобы узнать свой ID")
+    # Ждём, пока Telegram станет доступен, вместо падения на первом таймауте.
+    delay = 5
+    while True:
+        try:
+            await bot.delete_webhook(drop_pending_updates=False)
+            break
+        except Exception as e:
+            log.warning("Нет связи с Telegram (%s), повтор через %s c", e, delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
     asyncio.create_task(scheduler())
-    await bot.delete_webhook(drop_pending_updates=False)
     log.info("Бот запущен, база: %s", DATA_DIR / "tutor.db")
     await dp.start_polling(bot)
 
