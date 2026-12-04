@@ -6,6 +6,8 @@
   TIMEZONE   — часовой пояс, по умолчанию Europe/Moscow
   DATA_DIR   — папка для базы (на bothost: /app/data, задаётся автоматически)
 """
+from __future__ import annotations
+
 import asyncio
 import html
 import logging
