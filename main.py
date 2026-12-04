@@ -36,6 +36,7 @@ TZ = ZoneInfo(os.getenv("TIMEZONE", "Europe/Moscow"))
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 HORIZON_DAYS = 28          # на сколько дней вперёд строить постоянное расписание
 REMIND_BEFORE_MIN = 60     # за сколько минут напоминать ученику
+MORNING_REMINDER = "09:00"  # утреннее напоминание ученику о занятиях на сегодня
 MONTHLY_REPORT_HOUR = 10   # во сколько 1-го числа присылать статистику
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -420,7 +421,7 @@ async def cmd_start(m: Message, command: CommandObject, state: FSMContext):
         ex("UPDATE students SET chat_id = ? WHERE id = ?", uid, st["id"])
         await m.answer(
             f"Здравствуйте, {esc(st['name'])}! 👋\n\n"
-            "Вы подключены к расписанию занятий. Я буду напоминать о каждом занятии за час до начала.\n\n"
+            "Вы подключены к расписанию занятий. В день занятия я напомню о нём утром в 9:00 и ещё раз за час до начала.\n\n"
             f"Ваше расписание — по кнопке «{BTN_MY}».",
             reply_markup=STUDENT_MENU)
         if TUTOR_ID and uid != TUTOR_ID:
@@ -805,7 +806,7 @@ async def st_new_price(m: Message, state: FSMContext):
     await state.update_data(price=price)
     await state.set_state(NewStudent.duration)
     await m.answer("Шаг 3 из 3\n\nСколько длится занятие? Выберите или напишите число минут.",
-                   reply_markup=kb([btn("45 мин", "dur:45"), btn("60 мин", "dur:60"), btn("90 мин", "dur:90")],
+                   reply_markup=kb([btn("40 мин", "dur:40"), btn("45 мин", "dur:45"), btn("60 мин", "dur:60")],
                                    [btn("✖️ Отмена", "cancel")]))
 
 
@@ -1021,7 +1022,7 @@ def settings_view():
     ev = get_setting("evening_time", "21:00")
     text = ("⚙️ <b>Настройки</b>\n\n"
             f"🌙 Вечерняя сверка занятий: <b>{ev}</b>\n"
-            f"🔔 Напоминание ученикам: за {REMIND_BEFORE_MIN} мин до занятия\n"
+            f"🔔 Напоминания ученикам: в {MORNING_REMINDER} в день занятия и за {REMIND_BEFORE_MIN} мин до начала\n"
             f"📊 Статистика: 1-го числа в {MONTHLY_REPORT_HOUR}:00\n"
             f"🕐 Часовой пояс: {TZ.key}")
     return text, kb([btn("🌙 Изменить время сверки", "setev")])
@@ -1123,7 +1124,7 @@ async def student_my(m: Message):
         else:
             body = "Запланированных занятий пока нет."
         parts.append(f"{head}\n\n{body}")
-    await m.answer("\n\n".join(parts) + "\n\n<i>За час до каждого занятия я пришлю напоминание.</i>")
+    await m.answer("\n\n".join(parts) + "\n\n<i>В день занятия напомню утром в 9:00 и за час до начала.</i>")
 
 
 @student_r.message()
@@ -1153,6 +1154,33 @@ async def send_reminders():
                         reply_markup=STUDENT_MENU)
 
 
+async def send_morning():
+    """В 9:00 — ученикам список сегодняшних занятий.
+
+    Занятия, до которых меньше часа+ (т.е. раньше ~10:00), пропускаем:
+    по ним и так придёт напоминание за час, дублировать не нужно.
+    """
+    n = now()
+    today = n.date().isoformat()
+    if n.strftime("%H:%M") < MORNING_REMINDER or n.hour >= 12 or get_setting("morning_sent") == today:
+        return
+    set_setting("morning_sent", today)
+    rows = q("""SELECT l.*, st.chat_id FROM lessons l JOIN students st ON st.id = l.student_id
+                WHERE l.status = 'planned' AND st.chat_id IS NOT NULL AND st.archived = 0
+                  AND substr(l.start, 1, 10) = ? AND l.start > ? ORDER BY l.start""",
+             today, (n + timedelta(minutes=REMIND_BEFORE_MIN)).strftime(FMT))
+    by_chat: dict[int, list] = {}
+    for r in rows:
+        by_chat.setdefault(r["chat_id"], []).append(r)
+    for chat_id, lessons in by_chat.items():
+        if len(lessons) == 1:
+            text = f"☀️ Доброе утро! Сегодня занятие в <b>{to_dt(lessons[0]['start']):%H:%M}</b>."
+        else:
+            times = ", ".join(f"<b>{to_dt(r['start']):%H:%M}</b>" for r in lessons)
+            text = f"☀️ Доброе утро! Сегодня занятия в {times}."
+        await safe_send(chat_id, text + "\nЗа час до начала напомню ещё раз.", reply_markup=STUDENT_MENU)
+
+
 async def send_evening():
     n = now()
     today = n.date().isoformat()
@@ -1177,7 +1205,7 @@ async def send_monthly():
 
 async def scheduler():
     while True:
-        for job in (ensure_lessons, send_reminders, send_evening, send_monthly):
+        for job in (ensure_lessons, send_morning, send_reminders, send_evening, send_monthly):
             try:
                 res = job()
                 if asyncio.iscoroutine(res):
