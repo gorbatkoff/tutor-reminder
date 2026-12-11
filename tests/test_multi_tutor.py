@@ -157,7 +157,7 @@ def test_stale_button(h):
     assert any("устарела" in t for t in h.alerts())
 
 
-# ───────────────────────── перенос однопользовательской базы ─────────────────────────
+# ───────────────────────── база предыдущей версии ─────────────────────────
 OLD_SCHEMA = """
 CREATE TABLE students(id INTEGER PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL,
     duration INTEGER NOT NULL DEFAULT 60, code TEXT UNIQUE, chat_id INTEGER, archived INTEGER NOT NULL DEFAULT 0);
@@ -168,13 +168,13 @@ CREATE TABLE lessons(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, start 
     duration INTEGER NOT NULL, price INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'planned',
     slot_id INTEGER, reminded INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT);
-INSERT INTO students(name, price, duration, code, chat_id) VALUES('Илина', 900, 45, 'abc', 111);
-INSERT INTO lessons(student_id, start, duration, price) VALUES(1, '2026-12-21 19:10', 45, 900);
-INSERT INTO settings VALUES('evening_time', '20:30'), ('morning_sent', '2026-12-08');
+CREATE TABLE tutors(id INTEGER PRIMARY KEY, tg_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL,
+    tz TEXT NOT NULL DEFAULT 'Europe/Moscow', evening_time TEXT NOT NULL DEFAULT '21:00',
+    morning_sent TEXT, evening_sent TEXT, monthly_sent TEXT, created TEXT NOT NULL);
 """
 
 
-def test_legacy_database_is_adopted(h, tmp_path):
+def test_old_empty_database_gets_new_columns(h, tmp_path):
     db.conn.close()
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)
@@ -182,16 +182,14 @@ def test_legacy_database_is_adopted(h, tmp_path):
     old.close()
 
     db.init_db(path)
-    db.adopt_legacy(111, "Europe/Moscow")
-    db.adopt_legacy(111, "Europe/Moscow")  # повторный запуск ничего не ломает
+    assert "tutor_id" in db._columns("students") and "tutor_id" in db._columns("lessons")
+    assert {"blocked", "last_seen", "username"} <= db._columns("tutors")
 
-    t = tutor_by_tg(111)
-    assert t["evening_time"] == "20:30" and t["morning_sent"] == "2026-12-08"
-    st = db.q1("SELECT * FROM students WHERE id = 1")
-    assert st["tutor_id"] == t["id"]
-    assert st["chat_id"] is None  # репетитор был привязан к своему ученику — отвязан
-    assert db.q1("SELECT tutor_id FROM lessons WHERE id = 1")["tutor_id"] == t["id"]
-    assert db.q1("SELECT COUNT(*) AS c FROM tutors")["c"] == 1
-
-    h.msg(111, BTN_STUDENTS)
-    assert "Илина" in keyboard_texts(h.last_markup(111))
+    h.cb(10, "reg")
+    h.msg(10, "Анна")
+    h.cb(10, "rtz:Europe/Moscow")
+    h.cb(10, "stnew")
+    h.msg(10, "Илина")
+    h.msg(10, "1000")
+    h.cb(10, "dur:60")
+    assert db.q1("SELECT tutor_id FROM students WHERE name = 'Илина'")["tutor_id"] == tutor_by_tg(10)["id"]

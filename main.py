@@ -19,7 +19,7 @@ import h_student
 import h_tutor
 import scheduler
 import tg
-from config import ADMIN_IDS, DATA_DIR, DEFAULT_TZ, LEGACY_TUTOR_ID, TOKEN
+from config import ADMIN_IDS, DATA_DIR, DEFAULT_TZ, TOKEN
 from logic import tutor_by_tg
 from tg import BTN_MY
 from util import reset_tz, use_tz
@@ -76,7 +76,6 @@ async def main():
         raise SystemExit("Не задан BOT_TOKEN")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     db.init_db(DATA_DIR / "tutor.db")
-    db.adopt_legacy(LEGACY_TUTOR_ID, DEFAULT_TZ)
     if not ADMIN_IDS:
         log.info("ADMIN_IDS не задан — админка /admin выключена")
 

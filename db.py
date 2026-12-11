@@ -1,10 +1,8 @@
-"""База SQLite: схема, перенос данных из однопользовательской версии, запросы."""
+"""База SQLite: схема, добавление новых столбцов в базу предыдущей версии, запросы."""
 from __future__ import annotations
 
 import logging
 import sqlite3
-
-from config import DEFAULT_EVENING
 
 log = logging.getLogger("tutor-bot")
 conn: sqlite3.Connection | None = None
@@ -70,36 +68,6 @@ def _migrate():
 def utc_stamp() -> str:
     from util import utc_now
     return utc_now().isoformat(timespec="seconds")
-
-
-def adopt_legacy(tg_id: int, tz: str):
-    """Переносит данные однопользовательской версии на репетитора с TUTOR_ID.
-
-    Безопасно вызывать при каждом запуске: трогает только записи без репетитора.
-    """
-    if tg_id:
-        if not q1("SELECT 1 FROM tutors WHERE tg_id = ?", tg_id):
-            settings = {r["k"]: r["v"] for r in q("SELECT k, v FROM settings")}
-            ex("""INSERT INTO tutors(tg_id, name, tz, evening_time, morning_sent, evening_sent, monthly_sent, created)
-                  VALUES(?, ?, ?, ?, ?, ?, ?, ?)""",
-               tg_id, "Репетитор", tz, settings.get("evening_time") or DEFAULT_EVENING,
-               settings.get("morning_sent"), settings.get("evening_sent"), settings.get("monthly_sent"), utc_stamp())
-            log.info("Репетитор %s перенесён из однопользовательской версии", tg_id)
-        tid = q1("SELECT id FROM tutors WHERE tg_id = ?", tg_id)["id"]
-        n = conn.execute("UPDATE students SET tutor_id = ? WHERE tutor_id IS NULL", (tid,)).rowcount
-        if n:
-            log.info("Ученики без репетитора (%s) закреплены за репетитором %s", n, tg_id)
-    conn.execute("""UPDATE lessons SET tutor_id = (SELECT s.tutor_id FROM students s WHERE s.id = lessons.student_id)
-                    WHERE tutor_id IS NULL""")
-    # Репетитор, перешедший по ссылке своего же ученика, не должен быть привязан к нему.
-    n = conn.execute("""UPDATE students SET chat_id = NULL
-                        WHERE chat_id = (SELECT t.tg_id FROM tutors t WHERE t.id = students.tutor_id)""").rowcount
-    if n:
-        log.info("Отвязан аккаунт репетитора от его учеников: %s", n)
-    conn.commit()
-    orphans = q1("SELECT COUNT(*) AS c FROM students WHERE tutor_id IS NULL")["c"]
-    if orphans:
-        log.warning("Учеников без репетитора: %s. Задайте TUTOR_ID, чтобы закрепить их.", orphans)
 
 
 def q(sql, *a):

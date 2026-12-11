@@ -7,15 +7,11 @@
   INVITE_CODE  — если задан, репетиторы регистрируются только по ссылке
                  https://t.me/<бот>?start=t_<INVITE_CODE>; иначе регистрация открыта всем
   ADMIN_IDS    — Telegram ID администраторов через запятую: им доступна команда /admin
-  TUTOR_ID     — Telegram ID репетитора из однопользовательской версии бота.
-                 При запуске он становится первым репетитором, и ему достаются все
-                 ученики, у которых ещё нет репетитора. Для новых установок не нужен.
 """
 import os
 from pathlib import Path
 
 TOKEN = os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN") or ""
-LEGACY_TUTOR_ID = int(os.getenv("TUTOR_ID", "0") or 0)
 DEFAULT_TZ = os.getenv("TIMEZONE", "Europe/Moscow")
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 INVITE_CODE = os.getenv("INVITE_CODE", "").strip()
