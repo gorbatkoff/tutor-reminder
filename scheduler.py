@@ -110,7 +110,7 @@ async def run_for_tutor(t):
 
 
 async def tick():
-    for t in q("SELECT * FROM tutors"):
+    for t in q("SELECT * FROM tutors WHERE blocked = 0"):
         await run_for_tutor(t)
 
 

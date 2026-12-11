@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime, timezone
 
 from config import DEFAULT_EVENING
 
@@ -15,7 +14,8 @@ PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS tutors(
     id INTEGER PRIMARY KEY, tg_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL,
     tz TEXT NOT NULL DEFAULT 'Europe/Moscow', evening_time TEXT NOT NULL DEFAULT '21:00',
-    morning_sent TEXT, evening_sent TEXT, monthly_sent TEXT, created TEXT NOT NULL);
+    morning_sent TEXT, evening_sent TEXT, monthly_sent TEXT, created TEXT NOT NULL,
+    blocked INTEGER NOT NULL DEFAULT 0, last_seen TEXT, username TEXT);
 CREATE TABLE IF NOT EXISTS students(
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL,
     duration INTEGER NOT NULL DEFAULT 60, code TEXT UNIQUE, chat_id INTEGER,
@@ -48,11 +48,15 @@ def _columns(table: str) -> set[str]:
 
 
 def _migrate():
-    """Добавляет tutor_id в таблицы однопользовательской версии."""
-    for table in ("students", "lessons"):
-        if "tutor_id" not in _columns(table):
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN tutor_id INTEGER")
-            log.info("Миграция: в %s добавлен tutor_id", table)
+    """Добавляет недостающие столбцы в базы предыдущих версий."""
+    for table, column, decl in (("students", "tutor_id", "INTEGER"),
+                                ("lessons", "tutor_id", "INTEGER"),
+                                ("tutors", "blocked", "INTEGER NOT NULL DEFAULT 0"),
+                                ("tutors", "last_seen", "TEXT"),
+                                ("tutors", "username", "TEXT")):
+        if column not in _columns(table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            log.info("Миграция: в %s добавлен %s", table, column)
     conn.executescript(
         """
         CREATE INDEX IF NOT EXISTS lessons_tutor_start ON lessons(tutor_id, start);
@@ -64,7 +68,8 @@ def _migrate():
 
 
 def utc_stamp() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    from util import utc_now
+    return utc_now().isoformat(timespec="seconds")
 
 
 def adopt_legacy(tg_id: int, tz: str):

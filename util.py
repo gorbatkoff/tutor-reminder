@@ -50,9 +50,12 @@ def freeze(moment_utc: datetime | None):
     _frozen = moment_utc
 
 
+def utc_now() -> datetime:
+    return (_frozen or datetime.now(timezone.utc)).replace(microsecond=0)
+
+
 def now() -> datetime:
-    base = _frozen or datetime.now(timezone.utc)
-    return base.astimezone(_tz.get()).replace(tzinfo=None, second=0, microsecond=0)
+    return utc_now().astimezone(_tz.get()).replace(tzinfo=None, second=0, microsecond=0)
 
 
 def to_dt(s: str) -> datetime:

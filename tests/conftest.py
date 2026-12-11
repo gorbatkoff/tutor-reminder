@@ -15,11 +15,15 @@ from aiogram.client.default import DefaultBotProperties  # noqa: E402
 from aiogram.client.session.base import BaseSession  # noqa: E402
 from aiogram.types import Chat, Message, Update, User  # noqa: E402
 
+import config  # noqa: E402
 import db  # noqa: E402
 import main  # noqa: E402
 import tg  # noqa: E402
 import util  # noqa: E402
 from logic import tutor_by_tg  # noqa: E402
+
+ADMIN = 777
+config.ADMIN_IDS.add(ADMIN)  # тот же объект множества, что видят main и h_admin
 
 # Понедельник 14.12.2026, 06:30 UTC = 09:30 в Москве = 16:30 во Владивостоке.
 NOW_UTC = datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc)
@@ -110,7 +114,8 @@ def h(tmp_path):
 
 # ───────────────────────── данные для тестов ─────────────────────────
 def make_tutor(tg_id: int, name: str, tz: str = "Europe/Moscow"):
-    db.ex("INSERT INTO tutors(tg_id, name, tz, evening_time, created) VALUES(?, ?, ?, '21:00', 'x')", tg_id, name, tz)
+    db.ex("INSERT INTO tutors(tg_id, name, tz, evening_time, created) VALUES(?, ?, ?, '21:00', ?)",
+          tg_id, name, tz, db.utc_stamp())
     return tutor_by_tg(tg_id)
 
 
