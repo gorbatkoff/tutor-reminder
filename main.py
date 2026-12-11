@@ -228,6 +228,11 @@ def conflicts(start: str, duration: int, exclude_id: int = 0):
     return res
 
 
+def active_student(sid: int):
+    """Ученик, если он существует и не удалён (кнопки в старых сообщениях могут ссылаться на удалённого)."""
+    return q1("SELECT * FROM students WHERE id = ? AND archived = 0", sid)
+
+
 def get_lesson(lid: int):
     return q1("""SELECT l.*, st.name, st.chat_id FROM lessons l
                  JOIN students st ON st.id = l.student_id WHERE l.id = ?""", lid)
@@ -414,6 +419,13 @@ async def cmd_start(m: Message, command: CommandObject, state: FSMContext):
         st = q1("SELECT * FROM students WHERE code = ? AND archived = 0", arg[2:])
         if not st:
             await m.answer("Ссылка недействительна или устарела. Попросите у преподавателя новую.")
+            return
+        if uid == TUTOR_ID:
+            # Репетитор открыл ссылку своего ученика — не привязываем её аккаунт к ученику.
+            await m.answer(
+                f"Это ссылка-приглашение для ученика <b>{esc(st['name'])}</b> — её нужно отправить ему. "
+                "Вы преподаватель, поэтому к вашему аккаунту она не привязывается.",
+                reply_markup=TUTOR_MENU)
             return
         if st["chat_id"] and st["chat_id"] != uid:
             await m.answer("Эта ссылка уже использована другим аккаунтом. Попросите у преподавателя новую.")
@@ -657,7 +669,9 @@ async def cb_lesson_move(cb: CallbackQuery, state: FSMContext):
 @tutor.callback_query(F.data.startswith("al:"))
 async def cb_add_lesson_student(cb: CallbackQuery, state: FSMContext):
     sid = int(cb.data[3:])
-    st = q1("SELECT * FROM students WHERE id = ?", sid)
+    st = active_student(sid)
+    if not st:
+        return await cb.answer("Ученик удалён", show_alert=True)
     await state.set_state(LessonFlow.date)
     await state.update_data(mode="add", student_id=sid)
     await edit(cb, f"<b>Новое занятие</b> — {esc(st['name'])}\n\n"
@@ -704,6 +718,8 @@ async def st_pick_time(m: Message, state: FSMContext):
     if data["mode"] == "move":
         lid = data["lesson_id"]
         old = get_lesson(lid)
+        if not old:
+            return await m.answer("Занятие не найдено — возможно, оно удалено.")
         old_d = to_dt(old["start"])
         ex("UPDATE lessons SET start = ?, status = 'planned', reminded = 0 WHERE id = ?", start, lid)
         if d > now() or old_d > now():
@@ -712,6 +728,8 @@ async def st_pick_time(m: Message, state: FSMContext):
         text, markup = lesson_view(lid)
         return await m.answer(f"✅ Перенесено на {when}.{warn}\n\n{text}", reply_markup=markup)
 
+    if not st or st["archived"]:
+        return await m.answer("Ученик удалён — занятие не добавлено.")
     lid = ex("INSERT INTO lessons(student_id, start, duration, price) VALUES(?, ?, ?, ?)",
              st["id"], start, st["duration"], st["price"])
     if d > now():
@@ -854,6 +872,8 @@ FIELD_PROMPTS = {
 @tutor.callback_query(F.data.startswith("se:"))
 async def cb_edit_student(cb: CallbackQuery, state: FSMContext):
     _, sid, field = cb.data.split(":")
+    if not active_student(int(sid)):
+        return await cb.answer("Ученик удалён", show_alert=True)
     await state.set_state(EditStudent.value)
     await state.update_data(student_id=int(sid), field=field)
     await edit(cb, FIELD_PROMPTS[field], kb([btn("✖️ Отмена", f"st:{sid}")]))
@@ -883,7 +903,9 @@ async def st_edit_student(m: Message, state: FSMContext):
 @tutor.callback_query(F.data.startswith("sinv:"))
 async def cb_invite(cb: CallbackQuery):
     sid = int(cb.data[5:])
-    st = q1("SELECT * FROM students WHERE id = ?", sid)
+    st = active_student(sid)
+    if not st:
+        return await cb.answer("Ученик удалён — ссылка больше не работает", show_alert=True)
     link = f"https://t.me/{(await bot.me()).username}?start=s_{st['code']}"
     status = ("🔗 Ученик уже подключён. Если он сменил аккаунт или хотите подключить другой — "
               "создайте новую ссылку, старая перестанет работать.") if st["chat_id"] else \
@@ -895,6 +917,8 @@ async def cb_invite(cb: CallbackQuery):
 @tutor.callback_query(F.data.startswith("sinvnew:"))
 async def cb_invite_new(cb: CallbackQuery):
     sid = int(cb.data[8:])
+    if not active_student(sid):
+        return await cb.answer("Ученик удалён", show_alert=True)
     ex("UPDATE students SET code = ?, chat_id = NULL WHERE id = ?", new_code(), sid)
     cb.data = f"sinv:{sid}"
     await cb_invite(cb)
@@ -903,7 +927,9 @@ async def cb_invite_new(cb: CallbackQuery):
 @tutor.callback_query(F.data.startswith("sdel:"))
 async def cb_student_del(cb: CallbackQuery):
     sid = int(cb.data[5:])
-    st = q1("SELECT * FROM students WHERE id = ?", sid)
+    st = active_student(sid)
+    if not st:
+        return await cb.answer("Ученик уже удалён", show_alert=True)
     await edit(cb, f"Удалить ученика <b>{esc(st['name'])}</b>?\n\n"
                    "Будущие занятия и постоянное расписание удалятся, напоминания прекратятся. "
                    "Прошедшие занятия останутся в статистике.",
@@ -938,6 +964,8 @@ def slots_view(sid: int):
 @tutor.callback_query(F.data.startswith("sts:"))
 async def cb_slots(cb: CallbackQuery, state: FSMContext):
     await state.clear()
+    if not active_student(int(cb.data[4:])):
+        return await cb.answer("Ученик удалён", show_alert=True)
     text, markup = slots_view(int(cb.data[4:]))
     await edit(cb, text, markup)
 
@@ -945,6 +973,8 @@ async def cb_slots(cb: CallbackQuery, state: FSMContext):
 @tutor.callback_query(F.data.startswith("ssa:"))
 async def cb_slot_add(cb: CallbackQuery, state: FSMContext):
     sid = int(cb.data[4:])
+    if not active_student(sid):
+        return await cb.answer("Ученик удалён", show_alert=True)
     await state.set_state(SlotAdd.weekday)
     await state.update_data(student_id=sid)
     days = [btn(WD_CAP[i], f"sw:{i}") for i in range(7)]
@@ -1107,9 +1137,19 @@ async def cb_evening_edit(cb: CallbackQuery):
     await edit(cb, text, markup)
 
 
+@tutor.callback_query()
+async def cb_stale(cb: CallbackQuery, state: FSMContext):
+    """Кнопка из незавершённого диалога (например, после перезапуска бота) — иначе она «крутится» вечно."""
+    await state.clear()
+    await cb.answer("Эта кнопка устарела — начните заново из меню.", show_alert=True)
+
+
 # ───────────────────────── ученик ─────────────────────────
 @student_r.message(F.text == BTN_MY)
 async def student_my(m: Message):
+    if m.from_user.id == TUTOR_ID:
+        # У репетитора могла остаться клавиатура ученика (после перехода по ссылке ученика).
+        return await m.answer("Вы преподаватель — вот ваше меню 👇", reply_markup=TUTOR_MENU)
     students = q("SELECT * FROM students WHERE chat_id = ? AND archived = 0", m.from_user.id)
     if not students:
         return await m.answer("Вы не подключены к расписанию. Попросите у преподавателя ссылку-приглашение.")
@@ -1235,6 +1275,12 @@ async def main():
     dp.include_routers(common, tutor, student_r)
     if not TUTOR_ID:
         log.warning("TUTOR_ID не задан: напишите боту /start, чтобы узнать свой ID")
+    else:
+        # Чиним старые случаи, когда репетитор сама перешла по ссылке ученика.
+        fixed = db.execute("UPDATE students SET chat_id = NULL WHERE chat_id = ?", (TUTOR_ID,)).rowcount
+        db.commit()
+        if fixed:
+            log.info("Отвязан аккаунт репетитора от учеников: %s", fixed)
     # Ждём, пока Telegram станет доступен, вместо падения на первом таймауте.
     delay = 5
     while True:
